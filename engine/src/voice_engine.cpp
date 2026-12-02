@@ -10,9 +10,9 @@ constexpr float kPi = static_cast<float>(M_PI);
 constexpr float kTwoPi = 2.0f * kPi;
 
 int chooseFftSize(int sampleRate) {
-  // ~21 ms analysis window: long enough to resolve low male pitch,
-  // short enough to keep call latency acceptable.
-  return sampleRate > 24000 ? 1024 : 512;
+  // 32-43 ms analysis window: long enough to resolve the harmonics of a low
+  // male voice (needed for phase locking), short enough for call latency.
+  return sampleRate > 24000 ? 2048 : 512;
 }
 
 int chooseLifter(int sampleRate) {
@@ -47,12 +47,17 @@ VoiceEngine::VoiceEngine(int sampleRate)
       spectrum_(fftSize_),
       cepstrum_(fftSize_),
       lastPhase_(fftSize_ / 2 + 1),
-      sumPhase_(fftSize_ / 2 + 1),
+      anaPhase_(fftSize_ / 2 + 1),
+      prevSynPhase_(fftSize_ / 2 + 1),
+      synPhase_(fftSize_ / 2 + 1),
+      peakPhase_(fftSize_ / 2 + 1),
+      synBest_(fftSize_ / 2 + 1),
+      peaks_(fftSize_ / 2 + 1),
+      peakOf_(fftSize_ / 2 + 1),
       anaMag_(fftSize_ / 2 + 1),
       anaFreq_(fftSize_ / 2 + 1),
       env_(fftSize_ / 2 + 1),
       synMag_(fftSize_ / 2 + 1),
-      synFreq_(fftSize_ / 2 + 1),
       rover_(0),
       shelf_(fftSize_ / 2 + 1, 1.0f),
       breathWeight_(fftSize_ / 2 + 1),
@@ -74,6 +79,7 @@ VoiceEngine::VoiceEngine(int sampleRate)
 
 void VoiceEngine::setParams(const VoiceParams& p) {
   pPitch_.store(std::clamp(p.pitchSemitones, -12.0f, 12.0f));
+  pIntonation_.store(std::clamp(p.intonation, 0.5f, 2.0f));
   pFormant_.store(std::clamp(p.formantRatio, 0.6f, 1.6f));
   pBright_.store(std::clamp(p.brightnessDb, -12.0f, 12.0f));
   pBreath_.store(std::clamp(p.breathiness, 0.0f, 1.0f));
@@ -92,9 +98,13 @@ void VoiceEngine::reset() {
   std::fill(outFifo_.begin(), outFifo_.end(), 0.0f);
   std::fill(outAccum_.begin(), outAccum_.end(), 0.0f);
   std::fill(lastPhase_.begin(), lastPhase_.end(), 0.0f);
-  std::fill(sumPhase_.begin(), sumPhase_.end(), 0.0f);
+  std::fill(prevSynPhase_.begin(), prevSynPhase_.end(), 0.0f);
   std::fill(dryDelay_.begin(), dryDelay_.end(), 0.0f);
   rover_ = latencySamples();
+  pulseShift_ = 0.0f;
+  meanSt_ = 0.0f;
+  intonationSt_ = 0.0f;
+  noiseFloor_ = 1.0f;
   dryPos_ = 0;
   wet_ = enabled_.load() ? 1.0f : 0.0f;
 }
@@ -136,6 +146,22 @@ void VoiceEngine::estimateEnvelope(const float* mag, float* env) {
 
   fft_.inverse(cepstrum_.data());
   const float norm = 1.0f / n;
+
+  // Pitch from the cepstral peak over 70-450 Hz; the envelope uses only low quefrencies.
+  const int qMin = std::max(lifter_ + 1, sampleRate_ / 450);
+  const int qMax = std::min(half - 1, sampleRate_ / 70);
+  int best = qMin;
+  for (int q = qMin; q <= qMax; ++q) {
+    if (cepstrum_[q].real() > cepstrum_[best].real()) best = q;
+  }
+  cepPeak_ = cepstrum_[best].real() * norm;
+  cepQuef_ = static_cast<float>(best);
+  if (best > qMin && best < qMax) {
+    const float a = cepstrum_[best - 1].real(), b = cepstrum_[best].real(), c = cepstrum_[best + 1].real();
+    const float d = a - 2 * b + c;
+    if (d < 0) cepQuef_ += 0.5f * (a - c) / d;
+  }
+
   for (int q = 0; q < n; ++q) {
     float w;
     if (q < lifter_ || q > n - lifter_) {
@@ -160,7 +186,8 @@ void VoiceEngine::processFrame() {
   const float binHz = static_cast<float>(sampleRate_) / n;
 
   // Pick up new parameters once per frame.
-  pitch_ = std::pow(2.0f, pPitch_.load() / 12.0f);
+  const float baseSemitones = pPitch_.load();
+  intonation_ = pIntonation_.load();
   formant_ = pFormant_.load();
   brightDb_ = pBright_.load();
   breath_ = pBreath_.load();
@@ -203,22 +230,115 @@ void VoiceEngine::processFrame() {
     delta -= k * expected;
     delta = wrapPhase(delta);
     anaMag_[k] = mag;
+    anaPhase_[k] = phase;
     anaFreq_[k] = k + delta * oversample_ / kTwoPi;  // true frequency in bins
   }
 
   estimateEnvelope(anaMag_.data(), env_.data());
 
-  // --- Pitch shift the flattened excitation ---
+  // --- Fundamental: cepstral estimate refined on the harmonic peaks ---
+  float f0Bins = 0.0f;  // fundamental in FFT bins, 0 when unvoiced
+  {
+    float frameEnergy = 0.0f;
+    for (int k = 0; k <= half; ++k) frameEnergy += anaMag_[k] * anaMag_[k];
+    noiseFloor_ = std::min(noiseFloor_ * 1.002f + 1e-12f, frameEnergy);
+    const bool loudEnough = frameEnergy > 1e-7f && frameEnergy > 8.0f * noiseFloor_;
+    if (loudEnough && cepPeak_ > kVoicedCepstrum) {
+      const float guess = n / cepQuef_;
+      float num = 0.0f, den = 0.0f;
+      for (int k = 1; k <= half; ++k) {
+        if (!(anaMag_[k] > anaMag_[k - 1] && anaMag_[k] >= anaMag_[k + 1 > half ? half : k + 1])) continue;
+        const float h = std::round(anaFreq_[k] / guess);
+        if (h < 1.0f || h > 12.0f || std::fabs(anaFreq_[k] / guess - h) > 0.2f) continue;
+        num += anaMag_[k] * anaFreq_[k];
+        den += anaMag_[k] * h;
+      }
+      f0Bins = den > 0.0f ? num / den : guess;
+    }
+  }
+
+  // --- Livelier intonation: widen pitch movement around the speaker's average ---
+  float extraSemitones = 0.0f;
+  if (f0Bins > 0.0f) {
+    const float st = 12.0f * std::log2(f0Bins * binHz);
+    if (meanSt_ <= 0.0f) meanSt_ = st;
+    // ~3 s running average of the speaker's pitch.
+    meanSt_ += (st - meanSt_) * (static_cast<float>(hop_) / (3.0f * sampleRate_));
+    const float dev = std::clamp(st - meanSt_, -6.0f, 6.0f);
+    extraSemitones = std::clamp((intonation_ - 1.0f) * dev, -4.0f, 4.0f);
+  }
+  // Glide rather than jump, so octave errors in the tracker never sound like a crack.
+  intonationSt_ += (extraSemitones - intonationSt_) * 0.3f;
+  pitch_ = std::pow(2.0f, (baseSemitones + intonationSt_) / 12.0f);
+
+  // Spectral peaks and the region of bins each one owns (split at the lowest
+  // bin between neighbouring peaks). Used for phase locking below.
+  int numPeaks = 0;
+  for (int k = 2; k <= half - 2; ++k) {
+    const float m = anaMag_[k];
+    if (m > anaMag_[k - 1] && m >= anaMag_[k + 1] && m > anaMag_[k - 2] && m >= anaMag_[k + 2]) peaks_[numPeaks++] = k;
+  }
+  if (numPeaks == 0) peaks_[numPeaks++] = 1;
+  {
+    int p = 0;
+    for (int k = 0; k <= half; ++k) {
+      while (p + 1 < numPeaks) {
+        // Boundary: the quietest bin between peak p and p+1.
+        int lo = peaks_[p], hi = peaks_[p + 1], valley = lo;
+        if (k <= lo) break;
+        for (int j = lo; j <= hi; ++j) if (anaMag_[j] < anaMag_[valley]) valley = j;
+        if (k < valley) break;
+        ++p;
+      }
+      peakOf_[k] = peaks_[p];
+    }
+  }
+
+  // --- Pitch shift the flattened excitation, with identity phase locking ---
+  // Only peak bins advance their phase from the previous frame; the bins around
+  // each peak keep their phase offset relative to it, as in the input. This
+  // keeps the harmonics of each glottal pulse aligned, which is what removes
+  // the hollow, echoey "phasey" sound of a plain phase vocoder.
   std::fill(synMag_.begin(), synMag_.end(), 0.0f);
-  std::fill(synFreq_.begin(), synFreq_.end(), 0.0f);
+  std::fill(synBest_.begin(), synBest_.end(), -1.0f);
   float excitationSum = 0.0f;
+  // In voiced frames each harmonic h is rotated by h times the phase gap between
+  // the shifted and the original fundamental. That is a pure time shift of every
+  // glottal pulse, so the pulses stay sharp instead of smearing into a buzz.
+  if (f0Bins > 0.0f) {
+    pulseShift_ = wrapPhase(pulseShift_ + kTwoPi * f0Bins * hop_ / n * (pitch_ - 1.0f));
+  }
+  for (int i = 0; i < numPeaks; ++i) {
+    const int k = peaks_[i];
+    const int idx = static_cast<int>(std::lround(k * pitch_));
+    if (idx > half) continue;
+    const float h = f0Bins > 0.0f ? std::round(anaFreq_[k] / f0Bins) : 0.0f;
+    if (h >= 1.0f && std::fabs(anaFreq_[k] / f0Bins - h) < 0.25f) {
+      // FFT phase is measured at the frame start but the window is centred, so moving a
+      // lobe by an odd number of bins flips it at the centre; -pi*shift undoes that.
+      peakPhase_[k] = wrapPhase(anaPhase_[k] + h * pulseShift_ - kPi * static_cast<float>(idx - k));
+    } else {
+      const float advance = kTwoPi * (anaFreq_[k] * pitch_ - idx) / oversample_ + idx * expected;
+      peakPhase_[k] = wrapPhase(prevSynPhase_[idx] + advance);
+    }
+  }
   for (int k = 0; k <= half; ++k) {
     const float exc = anaMag_[k] / (env_[k] + 1e-9f);
     excitationSum += exc * exc;
-    const int idx = static_cast<int>(std::lround(k * pitch_));
-    if (idx > half) continue;
+    // Each peak's lobe moves as a block, keeping its shape instead of being stretched.
+    const int pk = peakOf_[k];
+    const int idx = k + static_cast<int>(std::lround(pk * pitch_)) - pk;
+    if (idx < 0 || idx > half) continue;
     synMag_[idx] += exc;
-    synFreq_[idx] = anaFreq_[k] * pitch_;
+    if (exc > synBest_[idx]) {
+      // When several input bins land on one output bin, the loudest sets the phase.
+      synBest_[idx] = exc;
+      synPhase_[idx] = peakPhase_[pk] + (anaPhase_[k] - anaPhase_[pk]);
+    }
+  }
+  // Output bins nothing mapped to (pitch up) borrow the phase of their neighbour.
+  for (int k = 1; k <= half; ++k) {
+    if (synBest_[k] < 0.0f) synPhase_[k] = synPhase_[k - 1];
   }
   // Breath noise sits at the excitation's RMS level and is then coloured by the
   // envelope, so it follows the voice and is silent when the speaker is.
@@ -238,11 +358,8 @@ void VoiceEngine::processFrame() {
     const float colour = e * shelf_[k] * eqGain_[k];
     const float mag = synMag_[k] * colour;
 
-    float delta = synFreq_[k] - k;
-    delta = kTwoPi * delta / oversample_;
-    delta += k * expected;
-    sumPhase_[k] = wrapPhase(sumPhase_[k] + delta);
-    spectrum_[k] = std::polar(mag, sumPhase_[k]);
+    prevSynPhase_[k] = synPhase_[k];
+    spectrum_[k] = std::polar(mag, synPhase_[k]);
     if (noiseLevel > 0.0f && breathWeight_[k] > 0.01f) {
       rng_ ^= rng_ << 13;
       rng_ ^= rng_ >> 17;

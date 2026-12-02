@@ -41,7 +41,7 @@ data class VcSettings(
     val activeNow: Boolean = false,
     val apps: Set<String> = setOf(TargetApp.WhatsApp.packageName, TargetApp.Messenger.packageName),
     val presetId: String = "f_soft",
-    val custom: VoiceParams = VoiceParams(pitchSemitones = 5f, formantRatio = 1.15f, breathiness = 0.15f),
+    val custom: VoiceParams = VoiceParams(pitchSemitones = 5f, formantRatio = 1.15f, breathiness = 0.15f, intonation = 1.25f),
     val myVoices: List<MyVoice> = emptyList(),
     /** The user's own voice profile (see VoiceMatcher), needed to match new voices. */
     val ownProfile: List<Float>? = null,
@@ -73,6 +73,7 @@ object Prefs {
     private const val C_FORMANT = "custom_formant"
     private const val C_BRIGHT = "custom_brightness"
     private const val C_BREATH = "custom_breathiness"
+    private const val C_INTONATION = "custom_intonation"
     private const val MY_VOICES = "my_voices"
     private const val OWN_PROFILE = "own_profile"
     private const val REVISION = "revision"
@@ -90,6 +91,7 @@ object Prefs {
                 formantRatio = p.getFloat(C_FORMANT, d.custom.formantRatio),
                 brightnessDb = p.getFloat(C_BRIGHT, d.custom.brightnessDb),
                 breathiness = p.getFloat(C_BREATH, d.custom.breathiness),
+                intonation = p.getFloat(C_INTONATION, d.custom.intonation),
             ),
             myVoices = runCatching { decodeVoices(p.getString(MY_VOICES, null)) }.getOrDefault(emptyList()),
             ownProfile = p.getString(OWN_PROFILE, null)?.let { runCatching { decodeFloats(JSONArray(it)) }.getOrNull() },
@@ -108,6 +110,7 @@ object Prefs {
             .putFloat(C_FORMANT, s.custom.formantRatio)
             .putFloat(C_BRIGHT, s.custom.brightnessDb)
             .putFloat(C_BREATH, s.custom.breathiness)
+            .putFloat(C_INTONATION, s.custom.intonation)
             .putString(MY_VOICES, encodeVoices(s.myVoices))
             .putString(OWN_PROFILE, s.ownProfile?.let { encodeFloats(it).toString() })
             .putLong(REVISION, s.revision)
@@ -129,6 +132,7 @@ object Prefs {
                     .put("formant", v.params.formantRatio.toDouble())
                     .put("brightness", v.params.brightnessDb.toDouble())
                     .put("breathiness", v.params.breathiness.toDouble())
+                    .put("intonation", v.params.intonation.toDouble())
                     .put("eq", v.params.eqDb?.let(::encodeFloats)),
             )
         }
@@ -147,6 +151,7 @@ object Prefs {
                     formantRatio = o.getDouble("formant").toFloat(),
                     brightnessDb = o.optDouble("brightness", 0.0).toFloat(),
                     breathiness = o.optDouble("breathiness", 0.0).toFloat(),
+                    intonation = o.optDouble("intonation", 1.0).toFloat(),
                     eqDb = o.optJSONArray("eq")?.let(::decodeFloats),
                 ),
             )

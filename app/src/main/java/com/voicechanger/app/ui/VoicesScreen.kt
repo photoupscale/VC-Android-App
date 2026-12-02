@@ -83,8 +83,11 @@ fun VoicesScreen(vm: MainViewModel, requireMic: (() -> Unit) -> Unit, modifier: 
                     LabeledSlider("Breathiness", "%.0f%%".format(Locale.US, c.breathiness * 100), c.breathiness, 0f..0.6f) {
                         vm.setCustom(c.copy(breathiness = it))
                     }
+                    LabeledSlider("Expressiveness", "x%.2f".format(Locale.US, c.intonation), c.intonation, 0.7f..1.6f) {
+                        vm.setCustom(c.copy(intonation = it))
+                    }
                     Text(
-                        "Tip: for a natural result move formant about 3% per semitone of pitch, in the same direction.",
+                        "Tip: for a natural result move formant about 3% per semitone of pitch, in the same direction. Women's voices sound more real with expressiveness around 1.2 to 1.4.",
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }

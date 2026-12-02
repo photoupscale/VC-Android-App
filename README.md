@@ -30,9 +30,11 @@ Presets live in `app/src/main/java/com/voicechanger/app/engine/VoicePresets.kt`.
 
 ## Features
 
-- 24 male → female voices, from deep alto to light soprano, each with its own pitch,
-  formant, brightness and breathiness
-- 8 female → male voices
+- 40 male → female voices, from deep alto to light soprano, each with its own pitch,
+  formant, brightness, breathiness and expressiveness (how much the pitch moves while talking)
+- 4 female → male voices
+- Phase-locked engine: harmonics of each glottal pulse stay aligned after the shift,
+  which removes the hollow, echoey "phase vocoder" sound
 - Fun: Child, Giant, Chipmunk, Monster
 - Custom pitch / formant / brightness / breathiness sliders
 - **My voices**: add a voice from a recording of someone (audio file, WhatsApp voice

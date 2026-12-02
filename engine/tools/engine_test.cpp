@@ -1,6 +1,7 @@
 // Sanity checks for the DSP engine: pitch lands where expected, output level
 // stays close to input, and the engine stays stable on silence and noise.
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <complex>
@@ -52,6 +53,52 @@ float highBand(const std::vector<float>& x, size_t from, int sr) {
   double e = 0;
   for (int k = 2000 * n / sr; k < n / 2; ++k) e += std::norm(buf[k]);
   return static_cast<float>(e);
+}
+
+// Peak-to-RMS per 50 ms block, averaged: high for sharp glottal-like pulses,
+// lower when a phase vocoder smears the harmonics' alignment.
+float crest(const std::vector<float>& x, size_t from, int sr) {
+  const size_t block = sr / 20;
+  double acc = 0;
+  int blocks = 0;
+  for (size_t b = from; b + block < x.size(); b += block) {
+    double s = 0, pk = 0;
+    for (size_t i = b; i < b + block; ++i) {
+      s += x[i] * x[i];
+      pk = std::max(pk, static_cast<double>(std::fabs(x[i])));
+    }
+    acc += pk / std::sqrt(s / block);
+    ++blocks;
+  }
+  return static_cast<float>(acc / blocks);
+}
+
+// Pulse train at f0 (with 5 Hz vibrato) whose harmonics fall as 1/frequency, up to 5 kHz.
+std::vector<float> pulses(int sr, float f0, float seconds) {
+  std::vector<float> v(static_cast<size_t>(sr * seconds));
+  double ph = 0;
+  for (size_t i = 0; i < v.size(); ++i) {
+    const double f = f0 * (1 + 0.03 * std::sin(2 * M_PI * 5 * i / sr));
+    ph += 2 * M_PI * f / sr;
+    float s = 0;
+    for (int h = 1; h * f < 5000; ++h) s += std::cos(h * ph) * 130.0f / (h * f0);
+    v[i] = 0.05f * s;
+  }
+  return v;
+}
+
+// Fundamental near `at` seconds, from a 0.25 s window with parabolic interpolation.
+float f0At(const std::vector<float>& x, float at, int sr) {
+  const int n = 4096;
+  vc::Fft fft(n);
+  std::vector<std::complex<float>> buf(n);
+  const size_t from = static_cast<size_t>(at * sr) - sr / 8;
+  for (int i = 0; i < n; ++i) buf[i] = x[from + i * sr / 16000] * (0.5f - 0.5f * std::cos(2 * M_PI * i / n));
+  fft.forward(buf.data());
+  int best = 60 * n / 16000;
+  for (int k = best; k < 400 * n / 16000; ++k) if (std::abs(buf[k]) > std::abs(buf[best])) best = k;
+  const float a = std::abs(buf[best - 1]), b = std::abs(buf[best]), c = std::abs(buf[best + 1]);
+  return (best + 0.5f * (a - c) / (a - 2 * b + c)) * 16000.0f / n;
 }
 
 std::vector<float> run(int sr, const std::vector<float>& in, vc::VoiceParams p) {
@@ -126,6 +173,42 @@ int main() {
     std::snprintf(msg, sizeof msg, "%d Hz: breathiness 0.4 adds air above 2 kHz (+%.1f dB) without changing loudness (x%.2f)",
                   sr, hfGainDb, levelRatio);
     check(hfGainDb > 1.5f && hfGainDb < 15.0f && levelRatio < 1.3f, msg);
+
+    // Phase locking keeps the shifted glottal pulses sharp (a smeared, phasey
+    // vocoder sound drops to ~2.5 here; ideal pulse trains score 4.4 / 5.0).
+    const auto source = pulses(sr, 130.0f, 3.0f);
+    for (float st : {5.0f, -5.0f}) {
+      vc::VoiceParams shift;
+      shift.pitchSemitones = st;
+      const float c = crest(run(sr, source, shift), sr, sr);
+      std::snprintf(msg, sizeof msg, "%d Hz: %+.0f st keeps glottal pulses sharp (crest %.2f)", sr, st, c);
+      check(c > 3.5f, msg);
+    }
+
+    // Intonation: a slow 0.25 Hz pitch swing of +-10% should come out wider at 1.5.
+    std::vector<float> melody(sr * 12);
+    {
+      double ph = 0;
+      for (size_t i = 0; i < melody.size(); ++i) {
+        const double f = 130 * (1 + 0.1 * std::sin(2 * M_PI * 0.25 * i / sr));
+        ph += 2 * M_PI * f / sr;
+        float v = 0;
+        for (int h = 1; h * f < 4000; ++h) v += std::sin(h * ph) / (h * h);
+        melody[i] = 0.25f * v;
+      }
+    }
+    vc::VoiceParams lively;
+    lively.intonation = 1.5f;
+    const auto livelyOut = run(sr, melody, lively);
+    const float inRange = 12 * std::log2(f0At(melody, 9, sr) / f0At(melody, 11, sr));
+    const float outRange = 12 * std::log2(f0At(livelyOut, 9, sr) / f0At(livelyOut, 11, sr));
+    std::snprintf(msg, sizeof msg, "%d Hz: intonation 1.5 widens a %.1f st swing (got %.1f st)", sr, inRange, outRange);
+    check(outRange > inRange * 1.2f && outRange < inRange * 1.7f, msg);
+    vc::VoiceParams steady;
+    const auto steadyOut = run(sr, melody, steady);
+    const float steadyRange = 12 * std::log2(f0At(steadyOut, 9, sr) / f0At(steadyOut, 11, sr));
+    std::snprintf(msg, sizeof msg, "%d Hz: intonation 1.0 leaves the swing alone (got %.1f st)", sr, steadyRange);
+    check(std::fabs(steadyRange - inRange) < 0.3f, msg);
 
     std::vector<float> silence(sr, 0.0f);
     out = run(sr, silence, breathy);

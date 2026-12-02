@@ -21,6 +21,9 @@ struct VoiceParams {
   // voices are naturally breathier; a little of this hides the "buzzy" sound
   // of a shifted male voice.
   float breathiness = 0.0f;
+  // Scales how far pitch moves around the speaker's average while talking.
+  // Women's speech typically spans a wider range than men's; 1 = unchanged.
+  float intonation = 1.0f;
   // Dry/wet mix, 1 = fully converted.
   float mix = 1.0f;
 };
@@ -73,15 +76,28 @@ class VoiceEngine {
   std::vector<std::complex<float>> spectrum_;
   std::vector<std::complex<float>> cepstrum_;
   std::vector<float> lastPhase_;
-  std::vector<float> sumPhase_;
+  std::vector<float> anaPhase_;
+  std::vector<float> prevSynPhase_;
+  std::vector<float> synPhase_;
+  std::vector<float> peakPhase_;  // indexed by input peak bin
+  std::vector<float> synBest_;
+  std::vector<int> peaks_;
+  std::vector<int> peakOf_;
   std::vector<float> anaMag_;
   std::vector<float> anaFreq_;
   std::vector<float> env_;
   std::vector<float> synMag_;
-  std::vector<float> synFreq_;
   int rover_;
 
   // Pending params written by the UI thread, current params used by audio thread.
+  std::atomic<float> pIntonation_{1.0f};
+  float intonation_ = 1.0f;
+  // Pitch tracking (cepstral peak from estimateEnvelope).
+  static constexpr float kVoicedCepstrum = 0.08f;
+  float cepPeak_ = 0.0f, cepQuef_ = 0.0f;
+  float noiseFloor_ = 1.0f;
+  float meanSt_ = 0.0f, intonationSt_ = 0.0f;
+  float pulseShift_ = 0.0f;
   std::atomic<float> pPitch_{0.0f}, pFormant_{1.0f}, pBright_{0.0f}, pBreath_{0.0f}, pMix_{1.0f};
   float pitch_ = 1.0f, formant_ = 1.0f, brightDb_ = 0.0f, breath_ = 0.0f, mix_ = 1.0f;
   float shelfDb_ = 1e9f;  // brightness the shelf_ table was built for

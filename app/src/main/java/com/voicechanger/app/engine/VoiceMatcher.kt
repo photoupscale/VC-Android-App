@@ -26,6 +26,12 @@ object VoiceMatcher {
             pitchSemitones = m[0],
             formantRatio = m[1],
             breathiness = m[2],
+            // Speaking up into a woman's range: also widen intonation the way women's speech moves.
+            intonation = when {
+                m[0] > 2f -> 1.25f
+                m[0] < -2f -> 0.85f
+                else -> 1f
+            },
             eqDb = m.copyOfRange(3, 3 + EQ_BANDS).toList(),
         )
     }
