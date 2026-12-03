@@ -90,7 +90,7 @@ Java_com_voicechanger_app_engine_NativeBridge_nativeDestroy(JNIEnv*, jclass, jlo
 JNIEXPORT void JNICALL
 Java_com_voicechanger_app_engine_NativeBridge_nativeSetParams(JNIEnv*, jclass, jlong h, jfloat pitch,
                                                               jfloat formant, jfloat brightness, jfloat breathiness,
-                                                              jfloat mix, jfloat intonation) {
+                                                              jfloat mix, jfloat intonation, jfloat targetHz) {
   vc::VoiceParams p;
   p.pitchSemitones = pitch;
   p.formantRatio = formant;
@@ -98,6 +98,7 @@ Java_com_voicechanger_app_engine_NativeBridge_nativeSetParams(JNIEnv*, jclass, j
   p.breathiness = breathiness;
   p.mix = mix;
   p.intonation = intonation;
+  p.targetHz = targetHz;
   fromLong(h)->engine.setParams(p);
 }
 

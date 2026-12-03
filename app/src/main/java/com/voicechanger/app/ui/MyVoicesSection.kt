@@ -61,7 +61,7 @@ private fun MyVoiceCard(voice: MyVoice, selected: Boolean, onClick: () -> Unit, 
             Column(Modifier.weight(1f)) {
                 Text(voice.name, style = MaterialTheme.typography.titleSmall)
                 val p = voice.params
-                Text("Pitch %+.1f, formant x%.2f".format(Locale.US, p.pitchSemitones, p.formantRatio), style = MaterialTheme.typography.bodySmall)
+                Text((if (p.targetHz > 0f) "Pitch %.0f Hz".format(Locale.US, p.targetHz) else "Pitch %+.1f".format(Locale.US, p.pitchSemitones)) + ", formant x%.2f".format(Locale.US, p.formantRatio), style = MaterialTheme.typography.bodySmall)
             }
             TextButton(onClick = onDelete) { Text("Delete") }
         }

@@ -24,6 +24,8 @@ object VoiceMatcher {
         val m = NativeBridge.nativeMatch(own.values.toFloatArray(), target.values.toFloatArray())
         return VoiceParams(
             pitchSemitones = m[0],
+            // Aim at the target's own pitch, so it works even if the user's voice varies day to day.
+            targetHz = target.medianF0,
             formantRatio = m[1],
             breathiness = m[2],
             // Speaking up into a woman's range: also widen intonation the way women's speech moves.

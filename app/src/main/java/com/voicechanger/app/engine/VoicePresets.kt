@@ -8,6 +8,11 @@ data class VoiceParams(
     val mix: Float = 1f,
     /** Scales pitch movement around the speaker's average; 1 = unchanged. */
     val intonation: Float = 1f,
+    /**
+     * If > 0, the speaker's average pitch is moved to this many Hz and
+     * [pitchSemitones] is ignored, so every speaker lands in the same range.
+     */
+    val targetHz: Float = 0f,
     /** Tone-matching EQ from a voice sample, [VoiceMatcher.EQ_BANDS] gains in dB. Null = flat. */
     val eqDb: List<Float>? = null,
 )
@@ -38,63 +43,66 @@ object VoicePresets {
 
     // Women's speech moves around in pitch more than men's; "intonation" widens or
     // narrows that movement and is a big part of why a shifted voice sounds real.
-    private fun female(id: String, name: String, description: String, pitch: Float, formant: Float, bright: Float, breath: Float, intonation: Float = 1.25f) =
-        VoicePreset(id, name, description, VoiceCategory.MaleToFemale, VoiceParams(pitch, formant, bright, breath, intonation = intonation))
+    // Women's and men's voices aim at a pitch in Hz rather than a fixed shift: a
+    // fixed +5 semitones takes a 110 Hz man only to ~150 Hz, which still sounds male.
+    private fun female(id: String, name: String, description: String, hz: Float, formant: Float, bright: Float, breath: Float, intonation: Float = 1.2f) =
+        VoicePreset(id, name, description, VoiceCategory.MaleToFemale, VoiceParams(0f, formant, bright, breath, intonation = intonation, targetHz = hz))
 
-    private fun male(id: String, name: String, description: String, pitch: Float, formant: Float, bright: Float, breath: Float = 0f) =
-        VoicePreset(id, name, description, VoiceCategory.FemaleToMale, VoiceParams(pitch, formant, bright, breath, intonation = 0.85f))
+    private fun male(id: String, name: String, description: String, hz: Float, formant: Float, bright: Float, breath: Float = 0f) =
+        VoicePreset(id, name, description, VoiceCategory.FemaleToMale, VoiceParams(0f, formant, bright, breath, intonation = 0.85f, targetHz = hz))
 
     private fun funVoice(id: String, name: String, description: String, pitch: Float, formant: Float, bright: Float, breath: Float = 0f) =
         VoicePreset(id, name, description, VoiceCategory.Fun, VoiceParams(pitch, formant, bright, breath))
 
     val all = listOf(
-        // Male -> female: 40 voices, from low alto to light soprano.
-        female("f_soft", "Soft", "Natural, gentle adult woman", 5f, 1.16f, 1.5f, 0.18f),
-        female("f_sweet", "Sweet", "Friendly and warm, a smile in the voice", 6f, 1.18f, 2f, 0.20f, 1.35f),
-        female("f_young", "Young", "Lighter and brighter, early twenties", 7f, 1.21f, 2.5f, 0.15f, 1.35f),
-        female("f_teen", "Teen", "Light, high and quick", 8f, 1.24f, 3f, 0.12f, 1.4f),
-        female("f_college", "College", "Casual, clear student voice", 6.5f, 1.19f, 2f, 0.14f, 1.3f),
-        female("f_mature", "Mature", "Lower, warmer adult woman", 4f, 1.12f, 0.5f, 0.15f, 1.15f),
-        female("f_elegant", "Elegant", "Smooth, composed and polished", 4.5f, 1.14f, 1f, 0.12f, 1.15f),
-        female("f_husky", "Husky", "Low, smoky alto", 3f, 1.10f, -1f, 0.30f, 1.1f),
-        female("f_smoky", "Smoky", "Dark and relaxed, late night radio", 3.5f, 1.09f, -1.5f, 0.35f, 1.1f),
-        female("f_breathy", "Breathy", "Soft and airy, close to the mic", 5f, 1.15f, 1f, 0.40f),
-        female("f_alto", "Warm alto", "Rich, low female voice", 3.5f, 1.11f, 0f, 0.20f, 1.15f),
-        female("f_deep_alto", "Deep alto", "The lowest natural female range", 2.5f, 1.08f, -0.5f, 0.22f, 1.1f),
-        female("f_cheerful", "Cheerful", "Bright and energetic", 7f, 1.20f, 3f, 0.10f, 1.45f),
-        female("f_shy", "Shy", "Quiet, soft and a little hesitant", 6f, 1.17f, 0.5f, 0.32f, 1.1f),
-        female("f_calm", "Calm", "Soothing and unhurried", 4.5f, 1.13f, 0f, 0.22f, 1.1f),
-        female("f_gentle", "Gentle", "Kind and tender", 5.5f, 1.16f, 1f, 0.25f, 1.2f),
-        female("f_crisp", "Crisp", "Clear, precise, professional", 5f, 1.15f, 2.5f, 0.08f, 1.2f),
-        female("f_confident", "Confident", "Firm and assured", 4f, 1.13f, 1.5f, 0.08f, 1.2f),
-        female("f_host", "Radio host", "Polished broadcast voice", 4.5f, 1.12f, 1.5f, 0.10f, 1.3f),
-        female("f_narrator", "Narrator", "Even, storytelling voice", 4f, 1.12f, 0.5f, 0.14f, 1.3f),
-        female("f_auntie", "Auntie", "Older, warm and motherly", 3f, 1.10f, 0f, 0.18f, 1.2f),
-        female("f_lively", "Lively", "Expressive and animated", 6.5f, 1.20f, 2.5f, 0.12f, 1.5f),
-        female("f_petite", "Petite", "Small, light and delicate", 7.5f, 1.25f, 2f, 0.18f, 1.3f),
-        female("f_soprano", "Light soprano", "High and clear", 8.5f, 1.25f, 3f, 0.12f, 1.3f),
-        female("f_bubbly", "Bubbly", "Giggly, upbeat and playful", 7.5f, 1.22f, 3f, 0.12f, 1.5f),
-        female("f_romantic", "Romantic", "Low, soft and intimate", 4.5f, 1.14f, 0.5f, 0.35f, 1.2f),
-        female("f_whisper", "Whispery", "Very breathy, almost a whisper", 5f, 1.15f, 1f, 0.55f, 1.1f),
-        female("f_office", "Office", "Polite, everyday working woman", 5f, 1.15f, 1.5f, 0.12f, 1.2f),
-        female("f_teacher", "Teacher", "Clear, patient and expressive", 5f, 1.14f, 1.5f, 0.10f, 1.4f),
-        female("f_nurse", "Caring", "Warm, reassuring and kind", 5f, 1.15f, 0.5f, 0.20f, 1.25f),
-        female("f_bride", "Graceful", "Light, soft and graceful", 6f, 1.18f, 1.5f, 0.22f, 1.2f),
-        female("f_singer", "Singer", "Bright, resonant speaking voice", 6f, 1.17f, 2.5f, 0.15f, 1.45f),
-        female("f_model", "Glamour", "Smooth, confident and a little low", 4f, 1.13f, 1f, 0.25f, 1.2f),
-        female("f_village", "Homely", "Plain, natural, everyday voice", 4.5f, 1.14f, 0f, 0.15f, 1.25f),
-        female("f_city", "City girl", "Quick, bright and modern", 6.5f, 1.19f, 2.5f, 0.12f, 1.4f),
-        female("f_sister", "Little sister", "Young and lively, mid teens", 8f, 1.23f, 2.5f, 0.15f, 1.45f),
-        female("f_mother", "Mother", "Warm, settled and caring", 3.5f, 1.11f, 0.5f, 0.18f, 1.2f),
-        female("f_grandma", "Grandmother", "Older, softer and slower", 3f, 1.09f, -0.5f, 0.25f, 1.15f),
-        female("f_bold", "Bold", "Strong, loud and direct", 4f, 1.12f, 2f, 0.06f, 1.3f),
-        female("f_dreamy", "Dreamy", "Soft, slow and airy", 5.5f, 1.17f, 1f, 0.42f, 1.15f),
+        // Male -> female: 41 voices, from low alto to light soprano.
+        female("f_cute", "Cute girl", "Young, sweet and smooth, like a phone prank voice", 222f, 1.20f, -1.5f, 0.05f, 1.1f),
+        female("f_soft", "Soft", "Natural, gentle adult woman", 215f, 1.20f, 0.75f, 0.09f),
+        female("f_sweet", "Sweet", "Friendly and warm, a smile in the voice", 231f, 1.22f, 1f, 0.10f, 1.3f),
+        female("f_young", "Young", "Lighter and brighter, early twenties", 247f, 1.25f, 1.25f, 0.07f, 1.3f),
+        female("f_teen", "Teen", "Light, high and quick", 263f, 1.28f, 1.5f, 0.06f, 1.3f),
+        female("f_college", "College", "Casual, clear student voice", 239f, 1.23f, 1f, 0.07f, 1.3f),
+        female("f_mature", "Mature", "Lower, warmer adult woman", 199f, 1.16f, 0.25f, 0.07f, 1.15f),
+        female("f_elegant", "Elegant", "Smooth, composed and polished", 207f, 1.18f, 0.5f, 0.06f, 1.15f),
+        female("f_husky", "Husky", "Low, smoky alto", 183f, 1.14f, -1f, 0.15f, 1.1f),
+        female("f_smoky", "Smoky", "Dark and relaxed, late night radio", 191f, 1.14f, -1.5f, 0.17f, 1.1f),
+        female("f_breathy", "Breathy", "Soft and airy, close to the mic", 215f, 1.19f, 0.5f, 0.20f),
+        female("f_alto", "Warm alto", "Rich, low female voice", 191f, 1.15f, 0f, 0.10f, 1.15f),
+        female("f_deep_alto", "Deep alto", "The lowest natural female range", 175f, 1.14f, -0.5f, 0.11f, 1.1f),
+        female("f_cheerful", "Cheerful", "Bright and energetic", 247f, 1.24f, 1.5f, 0.05f, 1.3f),
+        female("f_shy", "Shy", "Quiet, soft and a little hesitant", 231f, 1.21f, 0.25f, 0.16f, 1.1f),
+        female("f_calm", "Calm", "Soothing and unhurried", 207f, 1.17f, 0f, 0.11f, 1.1f),
+        female("f_gentle", "Gentle", "Kind and tender", 223f, 1.20f, 0.5f, 0.12f, 1.2f),
+        female("f_crisp", "Crisp", "Clear, precise, professional", 215f, 1.19f, 1.25f, 0.04f, 1.2f),
+        female("f_confident", "Confident", "Firm and assured", 199f, 1.17f, 0.75f, 0.04f, 1.2f),
+        female("f_host", "Radio host", "Polished broadcast voice", 207f, 1.16f, 0.75f, 0.05f, 1.3f),
+        female("f_narrator", "Narrator", "Even, storytelling voice", 199f, 1.16f, 0.25f, 0.07f, 1.3f),
+        female("f_auntie", "Auntie", "Older, warm and motherly", 183f, 1.14f, 0f, 0.09f, 1.2f),
+        female("f_lively", "Lively", "Expressive and animated", 239f, 1.24f, 1.25f, 0.06f, 1.3f),
+        female("f_petite", "Petite", "Small, light and delicate", 255f, 1.28f, 1f, 0.09f, 1.3f),
+        female("f_soprano", "Light soprano", "High and clear", 271f, 1.28f, 1.5f, 0.06f, 1.3f),
+        female("f_bubbly", "Bubbly", "Giggly, upbeat and playful", 255f, 1.26f, 1.5f, 0.06f, 1.3f),
+        female("f_romantic", "Romantic", "Low, soft and intimate", 207f, 1.18f, 0.25f, 0.17f, 1.2f),
+        female("f_whisper", "Whispery", "Very breathy, almost a whisper", 215f, 1.19f, 0.5f, 0.28f, 1.1f),
+        female("f_office", "Office", "Polite, everyday working woman", 215f, 1.19f, 0.75f, 0.06f, 1.2f),
+        female("f_teacher", "Teacher", "Clear, patient and expressive", 215f, 1.18f, 0.75f, 0.05f, 1.3f),
+        female("f_nurse", "Caring", "Warm, reassuring and kind", 215f, 1.19f, 0.25f, 0.10f, 1.25f),
+        female("f_bride", "Graceful", "Light, soft and graceful", 231f, 1.22f, 0.75f, 0.11f, 1.2f),
+        female("f_singer", "Singer", "Bright, resonant speaking voice", 231f, 1.21f, 1.25f, 0.07f, 1.3f),
+        female("f_model", "Glamour", "Smooth, confident and a little low", 199f, 1.17f, 0.5f, 0.12f, 1.2f),
+        female("f_village", "Homely", "Plain, natural, everyday voice", 207f, 1.18f, 0f, 0.07f, 1.25f),
+        female("f_city", "City girl", "Quick, bright and modern", 239f, 1.23f, 1.25f, 0.06f, 1.3f),
+        female("f_sister", "Little sister", "Young and lively, mid teens", 263f, 1.27f, 1.25f, 0.07f, 1.3f),
+        female("f_mother", "Mother", "Warm, settled and caring", 191f, 1.15f, 0.25f, 0.09f, 1.2f),
+        female("f_grandma", "Grandmother", "Older, softer and slower", 183f, 1.14f, -0.5f, 0.12f, 1.15f),
+        female("f_bold", "Bold", "Strong, loud and direct", 199f, 1.16f, 1f, 0.03f, 1.3f),
+        female("f_dreamy", "Dreamy", "Soft, slow and airy", 223f, 1.21f, 0.5f, 0.21f, 1.15f),
 
         // Female -> male: 4 voices.
-        male("m_deep", "Deep", "Low, resonant adult man", -6f, 0.84f, -2f),
-        male("m_warm", "Warm", "Relaxed, everyday adult man", -5f, 0.87f, -1f),
-        male("m_young", "Young", "Lighter teen or early twenties", -4f, 0.90f, 0f),
-        male("m_mature", "Mature", "Older, settled voice", -6.5f, 0.83f, -1f, 0.08f),
+        male("m_deep", "Deep", "Low, resonant adult man", 100f, 0.84f, -2f),
+        male("m_warm", "Warm", "Relaxed, everyday adult man", 115f, 0.87f, -1f),
+        male("m_young", "Young", "Lighter teen or early twenties", 130f, 0.90f, 0f),
+        male("m_mature", "Mature", "Older, settled voice", 108f, 0.83f, -1f, 0.08f),
 
         // Fun
         funVoice("x_child", "Child", "Small child", 9f, 1.30f, 2f, 0.05f),

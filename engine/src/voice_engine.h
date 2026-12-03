@@ -13,6 +13,9 @@ namespace vc {
 struct VoiceParams {
   // Pitch shift in semitones. Male->female is typically +4..+7, female->male -4..-7.
   float pitchSemitones = 0.0f;
+  // If > 0, ignore pitchSemitones and shift the speaker's average pitch to this
+  // many Hz instead (adult women speak at ~190-260 Hz, men at ~100-130 Hz).
+  float targetHz = 0.0f;
   // Formant (vocal tract) scaling. >1 sounds smaller/female, <1 larger/male.
   float formantRatio = 1.0f;
   // High-shelf tilt above ~3 kHz in dB. Female voices usually sit slightly brighter.
@@ -91,6 +94,12 @@ class VoiceEngine {
 
   // Pending params written by the UI thread, current params used by audio thread.
   std::atomic<float> pIntonation_{1.0f};
+  std::atomic<float> pTargetHz_{0.0f};
+  float speakerSt_ = 0.0f;     // speaker's average pitch, semitones re 1 Hz
+  float voicedSeconds_ = 0.0f;
+  static constexpr int kHistBins = 72;            // 60 Hz .. ~490 Hz in half semitones
+  static constexpr float kHistLowSt = 70.88f;     // 12 * log2(60)
+  std::array<float, kHistBins> pitchHist_{};
   float intonation_ = 1.0f;
   // Pitch tracking (cepstral peak from estimateEnvelope).
   static constexpr float kVoicedCepstrum = 0.08f;

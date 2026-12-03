@@ -71,9 +71,13 @@ fun VoicesScreen(vm: MainViewModel, requireMic: (() -> Unit) -> Unit, modifier: 
             ) {
                 Column(Modifier.padding(16.dp)) {
                     val c = s.custom
-                    LabeledSlider("Pitch", "%+.1f semitones".format(Locale.US, c.pitchSemitones), c.pitchSemitones, -12f..12f) {
-                        vm.setCustom(c.copy(pitchSemitones = it))
+                    LabeledSlider("Voice pitch", "%.0f Hz".format(Locale.US, c.targetHz), c.targetHz, 90f..320f) {
+                        vm.setCustom(c.copy(targetHz = it))
                     }
+                    Text(
+                        "Women usually speak at 190 to 260 Hz, men at 100 to 130 Hz. Your own pitch is detected while you talk.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
                     LabeledSlider("Formant", "x%.2f".format(Locale.US, c.formantRatio), c.formantRatio, 0.7f..1.4f) {
                         vm.setCustom(c.copy(formantRatio = it))
                     }
@@ -87,7 +91,7 @@ fun VoicesScreen(vm: MainViewModel, requireMic: (() -> Unit) -> Unit, modifier: 
                         vm.setCustom(c.copy(intonation = it))
                     }
                     Text(
-                        "Tip: for a natural result move formant about 3% per semitone of pitch, in the same direction. Women's voices sound more real with expressiveness around 1.2 to 1.4.",
+                        "Tip: for a woman's voice use formant 1.15 to 1.25 and keep breathiness low. Expressiveness around 1.1 to 1.3 sounds most natural.",
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }

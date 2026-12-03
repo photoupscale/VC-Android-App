@@ -210,6 +210,17 @@ int main() {
     std::snprintf(msg, sizeof msg, "%d Hz: intonation 1.0 leaves the swing alone (got %.1f st)", sr, steadyRange);
     check(std::fabs(steadyRange - inRange) < 0.3f, msg);
 
+    // Target pitch: a deep and a light male voice both end up near 220 Hz.
+    for (float f0 : {100.0f, 135.0f}) {
+      vc::VoiceParams toFemale;
+      toFemale.targetHz = 220.0f;
+      toFemale.formantRatio = 1.2f;
+      const auto out = run(sr, pulses(sr, f0, 4.0f), toFemale);
+      const float got = f0At(out, 3.0f, sr);
+      std::snprintf(msg, sizeof msg, "%d Hz: target 220 Hz takes a %.0f Hz voice to %.0f Hz", sr, f0, got);
+      check(std::fabs(12 * std::log2(got / 220.0f)) < 0.7f, msg);
+    }
+
     std::vector<float> silence(sr, 0.0f);
     out = run(sr, silence, breathy);
     std::snprintf(msg, sizeof msg, "%d Hz: silence stays silent", sr);

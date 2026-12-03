@@ -30,8 +30,9 @@ Presets live in `app/src/main/java/com/voicechanger/app/engine/VoicePresets.kt`.
 
 ## Features
 
-- 40 male → female voices, from deep alto to light soprano, each with its own pitch,
-  formant, brightness, breathiness and expressiveness (how much the pitch moves while talking)
+- 41 male → female voices, from deep alto to light soprano. Each aims at a pitch in Hz
+  (the app detects the speaker's own pitch while they talk), plus formant, brightness,
+  breathiness and expressiveness. "Cute girl" (222 Hz, formant x1.2, dark, smooth) is the default.
 - 4 female → male voices
 - Phase-locked engine: harmonics of each glottal pulse stay aligned after the shift,
   which removes the hollow, echoey "phase vocoder" sound

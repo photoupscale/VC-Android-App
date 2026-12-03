@@ -80,6 +80,7 @@ VoiceEngine::VoiceEngine(int sampleRate)
 void VoiceEngine::setParams(const VoiceParams& p) {
   pPitch_.store(std::clamp(p.pitchSemitones, -12.0f, 12.0f));
   pIntonation_.store(std::clamp(p.intonation, 0.5f, 2.0f));
+  pTargetHz_.store(p.targetHz > 0.0f ? std::clamp(p.targetHz, 60.0f, 500.0f) : 0.0f);
   pFormant_.store(std::clamp(p.formantRatio, 0.6f, 1.6f));
   pBright_.store(std::clamp(p.brightnessDb, -12.0f, 12.0f));
   pBreath_.store(std::clamp(p.breathiness, 0.0f, 1.0f));
@@ -104,6 +105,9 @@ void VoiceEngine::reset() {
   pulseShift_ = 0.0f;
   meanSt_ = 0.0f;
   intonationSt_ = 0.0f;
+  speakerSt_ = 0.0f;
+  voicedSeconds_ = 0.0f;
+  pitchHist_.fill(0.0f);
   noiseFloor_ = 1.0f;
   dryPos_ = 0;
   wet_ = enabled_.load() ? 1.0f : 0.0f;
@@ -186,7 +190,8 @@ void VoiceEngine::processFrame() {
   const float binHz = static_cast<float>(sampleRate_) / n;
 
   // Pick up new parameters once per frame.
-  const float baseSemitones = pPitch_.load();
+  const float fixedSemitones = pPitch_.load();
+  const float targetHz = pTargetHz_.load();
   intonation_ = pIntonation_.load();
   formant_ = pFormant_.load();
   brightDb_ = pBright_.load();
@@ -266,6 +271,33 @@ void VoiceEngine::processFrame() {
     meanSt_ += (st - meanSt_) * (static_cast<float>(hop_) / (3.0f * sampleRate_));
     const float dev = std::clamp(st - meanSt_, -6.0f, 6.0f);
     extraSemitones = std::clamp((intonation_ - 1.0f) * dev, -4.0f, 4.0f);
+
+    // Speaker's natural pitch: the peak of a decaying pitch histogram (half-semitone
+    // bins). Using the most common pitch, not the mean, ignores tracker errors.
+    // It settles within a couple of seconds of speech, then follows ~10 s.
+    voicedSeconds_ += static_cast<float>(hop_) / sampleRate_;
+    const float tau = std::clamp(voicedSeconds_, 0.5f, 10.0f);
+    const float decay = 1.0f - static_cast<float>(hop_) / (tau * sampleRate_);
+    for (float& h : pitchHist_) h *= decay;
+    const float pos = (st - kHistLowSt) * 2.0f;
+    const int bin = static_cast<int>(std::lround(pos));
+    if (bin >= 0 && bin < kHistBins) pitchHist_[bin] += 1.0f;
+    int peak = 0;
+    for (int i = 1; i < kHistBins; ++i) if (pitchHist_[i] > pitchHist_[peak]) peak = i;
+    float wsum = 0.0f, isum = 0.0f;
+    for (int i = std::max(0, peak - 3); i <= std::min(kHistBins - 1, peak + 3); ++i) {
+      wsum += pitchHist_[i];
+      isum += pitchHist_[i] * i;
+    }
+    if (wsum > 0.0f) speakerSt_ = kHistLowSt + 0.5f * isum / wsum;
+  }
+  // With a target voice pitch, the shift is whatever takes this speaker there,
+  // so a deep and a light male voice both land in the same female range.
+  float baseSemitones = fixedSemitones;
+  if (targetHz > 0.0f) {
+    // Before any speech is heard, assume a typical voice of the opposite range.
+    const float speaker = speakerSt_ > 0.0f ? speakerSt_ : 12.0f * std::log2(targetHz >= 165.0f ? 120.0f : 210.0f);
+    baseSemitones = std::clamp(12.0f * std::log2(targetHz) - speaker, -14.0f, 14.0f);
   }
   // Glide rather than jump, so octave errors in the tracker never sound like a crack.
   intonationSt_ += (extraSemitones - intonationSt_) * 0.3f;
